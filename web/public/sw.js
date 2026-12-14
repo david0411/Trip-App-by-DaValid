@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trip-app-davalid-v4';
+const CACHE_NAME = 'trip-app-davalid-v5';
 const APP_SHELL = [
   './',
   './index.html',

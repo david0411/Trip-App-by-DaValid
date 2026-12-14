@@ -326,6 +326,11 @@ export default function App() {
       updateSettings({ activeTripId: newTripObj.id });
       const days = getTripDays(newTripObj.startDate, newTripObj.endDate);
       setSelectedDay(days.includes(todayKey) ? todayKey : days[0] || 'all');
+    } else if (mappedItems.length > 0 && mappedItems[0].startTime) {
+      const firstDay = mappedItems[0].startTime.slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(firstDay)) {
+        setSelectedDay(firstDay);
+      }
     }
 
     setPendingAiBundle(null);

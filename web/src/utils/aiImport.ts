@@ -246,33 +246,74 @@ export function encodeMagicImportLink(
   return `${origin.replace(/#.*$/, '')}#import=${encoded}`;
 }
 
+function tryParseJsonCandidates(rawToken: string): unknown | null {
+  const cleaned = rawToken.trim();
+  const candidates: string[] = [];
+
+  // 1. Base64URL / Base64 decoded UTF-8
+  try {
+    candidates.push(fromUtf8Base64Url(cleaned));
+  } catch {
+    // not base64
+  }
+
+  // 2. Standard URI-decoded JSON (%7B...%7D)
+  try {
+    candidates.push(decodeURIComponent(cleaned));
+  } catch {
+    // malformed percent sequence
+  }
+
+  // 3. Query-form URI-decoded (+ as space)
+  try {
+    candidates.push(decodeURIComponent(cleaned.replace(/\+/g, '%20')));
+  } catch {
+    // ignore
+  }
+
+  // 4. Raw JSON directly (some mobile browsers pass unencoded braces/quotes in hash)
+  candidates.push(cleaned);
+
+  for (const candidate of candidates) {
+    const trimmed = candidate.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) continue;
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      // try next decoding strategy
+    }
+  }
+  return null;
+}
+
 export function decodeMagicImportFromUrl(
   urlOrHash: string,
   tripId: string
 ): AiImportBundle | null {
-  const match = urlOrHash.match(/(?:#|\?|&)import=([^&\s]+)/);
-  if (!match) return null;
-  const rawToken = match[1].trim();
-  let jsonStr = '';
-  try {
-    jsonStr = fromUtf8Base64Url(rawToken);
-  } catch {
-    try {
-      jsonStr = decodeURIComponent(rawToken);
-    } catch {
-      return null;
+  let rawToken: string | null = null;
+
+  // Prefer hash (#import=...) taking the full remainder so nested '&' inside URLs don't truncate JSON
+  const hashIdx = urlOrHash.indexOf('#import=');
+  if (hashIdx !== -1) {
+    rawToken = urlOrHash.slice(hashIdx + '#import='.length).trim();
+    // If pasted inside a longer chat message, trim trailing whitespace/newlines only when base64
+    if (/^[A-Za-z0-9\-_=]+[\s\n]/.test(rawToken)) {
+      rawToken = rawToken.split(/[\s\n]/)[0];
     }
+  } else {
+    const qMatch = urlOrHash.match(/(?:\?|&)import=([^&#\s]+)/);
+    if (qMatch) rawToken = qMatch[1].trim();
   }
-  try {
-    const parsed = JSON.parse(jsonStr);
-    const bundle = normalizeRawJsonToBundle(parsed, tripId);
-    if (bundle.items.length === 0 && bundle.alerts.length === 0 && !bundle.trip) {
-      return null;
-    }
-    return bundle;
-  } catch {
+
+  if (!rawToken) return null;
+  const parsed = tryParseJsonCandidates(rawToken);
+  if (!parsed) return null;
+
+  const bundle = normalizeRawJsonToBundle(parsed, tripId);
+  if (bundle.items.length === 0 && bundle.alerts.length === 0 && !bundle.trip) {
     return null;
   }
+  return bundle;
 }
 
 function extractJsonBlock(text: string): string | null {
@@ -321,7 +362,10 @@ export function parseAiClipboardInput(raw: string, tripId: string): SmartPasteRe
     try {
       const parsed = JSON.parse(candidateJson);
       const bundle = normalizeRawJsonToBundle(parsed, tripId);
-      if (bundle.items.length > 0 || bundle.alerts.length > 0) {
+      if (bundle.items.length > 0 || bundle.alerts.length === 0 ? bundle.items.length > 0 : false) {
+        return { kind: 'bundle', bundle, detectedAs: 'ai_json' };
+      }
+      if (bundle.alerts.length > 0) {
         return { kind: 'bundle', bundle, detectedAs: 'ai_json' };
       }
     } catch {
@@ -333,10 +377,15 @@ export function parseAiClipboardInput(raw: string, tripId: string): SmartPasteRe
 }
 
 export function getPhoneAiCollectorPrompt(): string {
+  const appBase =
+    typeof window !== 'undefined' && window.location.origin.startsWith('http')
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://david0411.github.io/Trip-App-by-DaValid/';
+
   return `You are my personal travel collector for Trip App by DaValid.
 Whenever I share booking emails, screenshots, chat messages, or ask you to organize my trip, extract EVERY flight, accommodation, transportation leg, event, food/restaurant reservation, website link, image URL, and travel alert.
 
-Output ONLY a single valid JSON block (no extra prose) using this exact schema:
+Use this exact JSON schema (24-hour ISO times YYYY-MM-DDTHH:mm):
 {
   "trip": {
     "name": "Trip Name (optional, include only for a new trip)",
@@ -381,7 +430,11 @@ Output ONLY a single valid JSON block (no extra prose) using this exact schema:
   ]
 }
 
-Only include relevant fields. Always use 24-hour ISO times (YYYY-MM-DDTHH:mm).`;
+HOW TO OUTPUT:
+1. Build a clickable Magic Import Link by URL-encoding (encodeURIComponent) or Base64URL-encoding the minified JSON and appending it to:
+   ${appBase}#import=<ENCODED_JSON>
+   Present it as a clickable link labeled "Import to Trip App by DaValid".
+2. Also include the raw JSON code block below the link as a backup.`;
 }
 
 export function createSampleAiPayload(): Record<string, unknown> {
