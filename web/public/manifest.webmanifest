@@ -1,7 +1,7 @@
 {
-  "name": "Waypoint — Personal Travel Companion",
-  "short_name": "Waypoint",
-  "description": "100% phone-only offline travel app for flights, accommodation, transportation, events, food, and alerts.",
+  "name": "Trip App by DaValid",
+  "short_name": "Trip App by DaValid",
+  "description": "Trip App by DaValid — 100% phone-only offline travel app for flights, accommodation, transportation, events, food, and alerts.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

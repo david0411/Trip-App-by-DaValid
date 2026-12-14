@@ -554,7 +554,7 @@ export function AddImportView({
             {showKeyBox && (
               <>
                 <p className="panel-desc">
-                  Optional: add a free Gemini API key from Google AI Studio to extract directly from boarding pass screenshots, PDFs, or messy emails inside Waypoint. Stored only on your phone.
+                  Optional: add a free Gemini API key from Google AI Studio to extract directly from boarding pass screenshots, PDFs, or messy emails inside Trip App by DaValid. Stored only on your phone.
                 </p>
                 <input
                   id="gemini-api-key-input"

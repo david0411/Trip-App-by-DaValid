@@ -450,7 +450,7 @@ export default function App() {
           <div className="hero-top-row">
             <div className="brand-mark">
               <span className="brand-dot" />
-              Waypoint
+              Trip App by DaValid
             </div>
             <div className="header-controls">
               <button

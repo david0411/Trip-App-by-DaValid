@@ -263,11 +263,11 @@ export function TripsSettingsView({
           <Smartphone size={16} /> Install on Your Phone (PWA)
         </h2>
         <p className="panel-desc">
-          Waypoint runs offline with IndexedDB on-device storage—no account or cloud login required.
+          Trip App by DaValid runs offline with IndexedDB on-device storage—no account or cloud login required.
         </p>
         {installPromptAvailable ? (
           <button className="btn-primary" onClick={onTriggerInstall}>
-            <Smartphone size={15} /> Install Waypoint App
+            <Smartphone size={15} /> Install Trip App by DaValid
           </button>
         ) : (
           <p className="panel-desc">

@@ -333,7 +333,7 @@ export function parseAiClipboardInput(raw: string, tripId: string): SmartPasteRe
 }
 
 export function getPhoneAiCollectorPrompt(): string {
-  return `You are my personal travel collector for the Waypoint phone app.
+  return `You are my personal travel collector for Trip App by DaValid.
 Whenever I share booking emails, screenshots, chat messages, or ask you to organize my trip, extract EVERY flight, accommodation, transportation leg, event, food/restaurant reservation, website link, image URL, and travel alert.
 
 Output ONLY a single valid JSON block (no extra prose) using this exact schema:

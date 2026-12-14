@@ -50,8 +50,8 @@ export function AlertsView({
     }
     const perm = await Notification.requestPermission();
     if (perm === 'granted') {
-      new Notification('Waypoint Travel Alerts Enabled', {
-        body: 'You will receive on-device departure, check-in, and MCP agent alerts.',
+      new Notification('Trip App by DaValid — Alerts Enabled', {
+        body: 'You will receive on-device departure, check-in, and travel reminders.',
       });
       onNotifyToast('Device notifications enabled.');
     } else {

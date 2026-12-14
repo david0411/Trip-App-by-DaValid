@@ -232,7 +232,7 @@ export function exportTripToIcs(trip: Trip, items: ItineraryItem[]): string {
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Waypoint Travel App//EN',
+    'PRODID:-//Trip App by DaValid//EN',
     `X-WR-CALNAME:${escapeIcs(trip.name)}`,
   ];
 
