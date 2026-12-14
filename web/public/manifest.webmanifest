@@ -1,4 +1,5 @@
 {
+  "id": "./?app=trip-app-by-davalid",
   "name": "Trip App by DaValid",
   "short_name": "Trip App by DaValid",
   "description": "Trip App by DaValid — 100% phone-only offline travel app for flights, accommodation, transportation, events, food, and alerts.",
@@ -6,14 +7,26 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F7F4EF",
-  "theme_color": "#F7F4EF",
+  "background_color": "#18222B",
+  "theme_color": "#18222B",
   "icons": [
     {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "share_target": {
