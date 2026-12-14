@@ -1,0 +1,682 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bell,
+  Calendar,
+  Clock,
+  Compass,
+  FolderKanban,
+  MapPin,
+  Moon,
+  PlusCircle,
+  Sun,
+} from 'lucide-react';
+import { AddImportView, type InputTab } from './components/AddImportView';
+import { AiImportReviewSheet } from './components/AiImportReviewSheet';
+import { AlertsView } from './components/AlertsView';
+import { BubblesHomeView } from './components/BubblesHomeView';
+import { CategoryBubbleSheet } from './components/CategoryBubbleSheet';
+import { TimetableView } from './components/TimetableView';
+import { TripsSettingsView } from './components/TripsSettingsView';
+import {
+  createSeedData,
+  loadSettings,
+  loadStoreData,
+  saveSettings,
+  saveStoreData,
+  uid,
+} from './storage/db';
+import type {
+  AlertSeverity,
+  AppSettings,
+  ItemCategory,
+  ItemStatus,
+  ItineraryItem,
+  TravelAlert,
+  Trip,
+  WaypointStoreData,
+} from './types';
+import {
+  decodeMagicImportFromUrl,
+  parseAiClipboardInput,
+  type AiImportBundle,
+} from './utils/aiImport';
+import {
+  formatDateRange,
+  formatDayHeading,
+  getTodayDateKey,
+  getTripDays,
+} from './utils/format';
+
+type MainTab = 'home' | 'timetable' | 'alerts' | 'add' | 'trips';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+function resolveAutoTripAndDay(
+  trips: Trip[],
+  preferredTripId: string,
+  todayKey: string
+): { tripId: string; day: string } {
+  if (trips.length === 0) return { tripId: '', day: todayKey };
+
+  const ongoingTrip = trips.find(
+    (t) => t.startDate <= todayKey && todayKey <= t.endDate
+  );
+  const chosenTrip =
+    ongoingTrip ||
+    trips.find((t) => t.id === preferredTripId) ||
+    [...trips].sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
+
+  const days = getTripDays(chosenTrip.startDate, chosenTrip.endDate);
+  const day = days.includes(todayKey) ? todayKey : days[0] || todayKey;
+  return { tripId: chosenTrip.id, day };
+}
+
+export default function App() {
+  const todayKey = useMemo(() => getTodayDateKey(), []);
+  const [data, setData] = useState<WaypointStoreData>(() => createSeedData());
+  const [loaded, setLoaded] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [selectedDay, setSelectedDay] = useState<string>(todayKey);
+  const [tab, setTab] = useState<MainTab>('home');
+  const [openCategory, setOpenCategory] = useState<ItemCategory | null>(null);
+  const [focusItemId, setFocusItemId] = useState<string | null>(null);
+  const [addInitialCategory, setAddInitialCategory] = useState<ItemCategory>('flight');
+  const [addInitialTab, setAddInitialTab] = useState<InputTab>('ai');
+  const [sharedRawText, setSharedRawText] = useState<string>('');
+  const [pendingAiBundle, setPendingAiBundle] = useState<AiImportBundle | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [deferredInstall, setDeferredInstall] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Apply light/dark theme attribute to document root
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', settings.theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        settings.theme === 'dark' ? '#10161C' : '#F7F4EF'
+      );
+    }
+  }, [settings.theme]);
+
+  // Load persisted offline IndexedDB state and auto-select current trip & day
+  useEffect(() => {
+    loadStoreData().then((stored) => {
+      setData(stored);
+      const auto = resolveAutoTripAndDay(
+        stored.trips,
+        settings.activeTripId,
+        todayKey
+      );
+      setSelectedDay(auto.day);
+      if (auto.tripId && auto.tripId !== settings.activeTripId) {
+        setSettings((prev) => {
+          const next = { ...prev, activeTripId: auto.tripId };
+          saveSettings(next);
+          return next;
+        });
+      }
+      setLoaded(true);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayKey]);
+
+  const activeTrip: Trip | undefined = useMemo(
+    () =>
+      data.trips.find((t) => t.id === settings.activeTripId) || data.trips[0],
+    [data.trips, settings.activeTripId]
+  );
+
+  // Detect Magic Import Links (#import=...) and Web Share Target (?share_text=...)
+  useEffect(() => {
+    if (!loaded || !activeTrip) return;
+
+    const checkUrlForImport = () => {
+      const fullUrl = `${window.location.search}${window.location.hash}`;
+      const magicBundle = decodeMagicImportFromUrl(fullUrl, activeTrip.id);
+      if (magicBundle) {
+        setPendingAiBundle(magicBundle);
+        window.history.replaceState(null, '', window.location.pathname);
+        return;
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const shareParts = [
+        params.get('share_title'),
+        params.get('share_text'),
+        params.get('share_url'),
+      ]
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+
+      if (shareParts) {
+        window.history.replaceState(null, '', window.location.pathname);
+        const parsed = parseAiClipboardInput(shareParts, activeTrip.id);
+        if (parsed.kind === 'bundle') {
+          setPendingAiBundle(parsed.bundle);
+        } else {
+          setSharedRawText(parsed.text);
+          setAddInitialTab('ai');
+          setTab('add');
+          showToast('Shared text loaded — tap Extract Details');
+        }
+      }
+    };
+
+    checkUrlForImport();
+    window.addEventListener('hashchange', checkUrlForImport);
+    return () => window.removeEventListener('hashchange', checkUrlForImport);
+  }, [loaded, activeTrip, showToast]);
+
+  // Track PWA beforeinstallprompt
+  useEffect(() => {
+    const onInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstall(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onInstallPrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onInstallPrompt);
+    };
+  }, []);
+
+  const commitData = useCallback(
+    (updater: (prev: WaypointStoreData) => WaypointStoreData) => {
+      setData((prev) => {
+        const next = updater(prev);
+        void saveStoreData(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
+  const toggleTheme = () => {
+    updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' });
+  };
+
+  const tripDays = useMemo(
+    () => (activeTrip ? getTripDays(activeTrip.startDate, activeTrip.endDate) : []),
+    [activeTrip]
+  );
+
+  const tripItems = useMemo(
+    () =>
+      activeTrip ? data.items.filter((i) => i.tripId === activeTrip.id) : [],
+    [data.items, activeTrip]
+  );
+
+  const tripAlerts = useMemo(
+    () =>
+      activeTrip ? data.alerts.filter((a) => a.tripId === activeTrip.id) : [],
+    [data.alerts, activeTrip]
+  );
+
+  const activeAlertCount = useMemo(
+    () => tripAlerts.filter((a) => !a.dismissed).length,
+    [tripAlerts]
+  );
+
+  const handleCopy = useCallback(
+    (text: string, label = 'Code') => {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(text);
+      }
+      showToast(
+        `${label} copied: ${text.length > 24 ? `${text.slice(0, 24)}…` : text}`
+      );
+    },
+    [showToast]
+  );
+
+  const handleSelectTrip = (tripId: string) => {
+    updateSettings({ activeTripId: tripId });
+    const nextTrip = data.trips.find((t) => t.id === tripId);
+    if (nextTrip) {
+      const days = getTripDays(nextTrip.startDate, nextTrip.endDate);
+      setSelectedDay(days.includes(todayKey) ? todayKey : days[0] || 'all');
+    }
+    setTab('home');
+  };
+
+  const handleAddManualItem = (item: ItineraryItem) => {
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      items: [...prev.items, item],
+    }));
+    showToast(`Added "${item.title}"`);
+  };
+
+  const handleImportItems = (incoming: ItineraryItem[]) => {
+    let addedCount = 0;
+    commitData((prev) => {
+      const existingExt = new Set(
+        prev.items.map((i) => i.externalId).filter(Boolean)
+      );
+      const fresh = incoming.filter(
+        (i) => !i.externalId || !existingExt.has(i.externalId)
+      );
+      addedCount = fresh.length;
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        items: [...prev.items, ...fresh],
+      };
+    });
+    showToast(
+      addedCount > 0
+        ? `Imported ${addedCount} calendar ${addedCount === 1 ? 'item' : 'items'}`
+        : 'All selected calendar items were already added'
+    );
+  };
+
+  const handleConfirmAiBundle = (bundle: AiImportBundle, createNewTrip: boolean) => {
+    if (!activeTrip) return;
+    const now = new Date().toISOString();
+    let targetTripId = activeTrip.id;
+    let newTripObj: Trip | null = null;
+
+    if (createNewTrip && bundle.trip) {
+      targetTripId = uid('trip');
+      newTripObj = {
+        id: targetTripId,
+        name: bundle.trip.name,
+        destination: bundle.trip.destination,
+        startDate: bundle.trip.startDate,
+        endDate: bundle.trip.endDate,
+        accentColor: '#C85A32',
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    const mappedItems = bundle.items.map((i) => ({ ...i, tripId: targetTripId }));
+    const mappedAlerts = bundle.alerts.map((a) => ({ ...a, tripId: targetTripId }));
+
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: now,
+      trips: newTripObj ? [...prev.trips, newTripObj] : prev.trips,
+      items: [...prev.items, ...mappedItems],
+      alerts: [...mappedAlerts, ...prev.alerts],
+    }));
+
+    if (newTripObj) {
+      updateSettings({ activeTripId: newTripObj.id });
+      const days = getTripDays(newTripObj.startDate, newTripObj.endDate);
+      setSelectedDay(days.includes(todayKey) ? todayKey : days[0] || 'all');
+    }
+
+    setPendingAiBundle(null);
+    setTab('home');
+    const total = mappedItems.length + mappedAlerts.length;
+    showToast(`Imported ${total} AI ${total === 1 ? 'entry' : 'entries'} to your phone`);
+  };
+
+  const handleAddAlert = (input: {
+    tripId: string;
+    title: string;
+    message: string;
+    severity: AlertSeverity;
+    triggerTime?: string;
+  }) => {
+    const alert: TravelAlert = {
+      id: uid('alert'),
+      tripId: input.tripId,
+      title: input.title,
+      message: input.message,
+      severity: input.severity,
+      triggerTime: input.triggerTime,
+      dismissed: false,
+      source: 'manual',
+      createdAt: new Date().toISOString(),
+    };
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      alerts: [alert, ...prev.alerts],
+    }));
+    showToast('Travel alert added');
+  };
+
+  const handleToggleDismissAlert = (alertId: string, dismissed: boolean) => {
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      alerts: prev.alerts.map((a) =>
+        a.id === alertId ? { ...a, dismissed } : a
+      ),
+    }));
+  };
+
+  const handleUpdateItem = (updated: ItineraryItem) => {
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      items: prev.items.map((i) => (i.id === updated.id ? updated : i)),
+    }));
+    showToast(`Saved "${updated.title}"`);
+  };
+
+  const handleUpdateItemStatus = (itemId: string, status: ItemStatus) => {
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      items: prev.items.map((i) =>
+        i.id === itemId
+          ? { ...i, status, updatedAt: new Date().toISOString() }
+          : i
+      ),
+    }));
+    showToast(`Status set to ${status}`);
+  };
+
+  const handleDeleteItem = (itemId: string) => {
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      items: prev.items.filter((i) => i.id !== itemId),
+    }));
+    showToast('Item removed');
+  };
+
+  const handleCreateTrip = (trip: Trip) => {
+    commitData((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      trips: [...prev.trips, trip],
+    }));
+    updateSettings({ activeTripId: trip.id });
+    const days = getTripDays(trip.startDate, trip.endDate);
+    setSelectedDay(days.includes(todayKey) ? todayKey : days[0] || 'all');
+    setTab('home');
+    showToast(`Trip "${trip.name}" created`);
+  };
+
+  const handleDeleteTrip = (tripId: string) => {
+    commitData((prev) => {
+      const remaining = prev.trips.filter((t) => t.id !== tripId);
+      if (settings.activeTripId === tripId && remaining[0]) {
+        updateSettings({ activeTripId: remaining[0].id });
+      }
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        trips: remaining,
+        items: prev.items.filter((i) => i.tripId !== tripId),
+        alerts: prev.alerts.filter((a) => a.tripId !== tripId),
+      };
+    });
+    showToast('Trip deleted');
+  };
+
+  const handleTriggerInstall = async () => {
+    if (!deferredInstall) return;
+    await deferredInstall.prompt();
+    setDeferredInstall(null);
+  };
+
+  return (
+    <div className="app-viewport">
+      <div className="app-shell">
+        {toast && (
+          <div className="toast" role="status">
+            {toast}
+          </div>
+        )}
+
+        <header className="hero-header">
+          <div className="hero-top-row">
+            <div className="brand-mark">
+              <span className="brand-dot" />
+              Waypoint
+            </div>
+            <div className="header-controls">
+              <button
+                id="theme-toggle-btn"
+                className="theme-toggle"
+                onClick={toggleTheme}
+                aria-label={`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} mode`}
+              >
+                {settings.theme === 'dark' ? (
+                  <>
+                    <Sun size={14} /> Light
+                  </>
+                ) : (
+                  <>
+                    <Moon size={14} /> Dark
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <h1 className="trip-title">
+            {activeTrip ? activeTrip.name : 'Your Journeys'}
+          </h1>
+
+          {activeTrip && (
+            <div className="trip-meta-row">
+              <span className="trip-meta-item">
+                <MapPin size={13} /> {activeTrip.destination}
+              </span>
+              <span className="trip-meta-item">
+                <Calendar size={13} />{' '}
+                {formatDateRange(activeTrip.startDate, activeTrip.endDate)}
+              </span>
+            </div>
+          )}
+
+          {tab === 'home' && tripDays.length > 0 && (
+            <div className="day-strip" role="tablist" aria-label="Select trip day">
+              {tripDays.map((day) => {
+                const isToday = day === todayKey;
+                return (
+                  <button
+                    key={day}
+                    role="tab"
+                    aria-selected={selectedDay === day}
+                    className={`day-pill ${selectedDay === day ? 'active' : ''}`}
+                    onClick={() => setSelectedDay(day)}
+                  >
+                    {isToday && <span className="day-pill-dot" />}
+                    {isToday ? `Today · ${formatDayHeading(day)}` : formatDayHeading(day)}
+                  </button>
+                );
+              })}
+              <button
+                role="tab"
+                aria-selected={selectedDay === 'all'}
+                className={`day-pill ${selectedDay === 'all' ? 'active' : ''}`}
+                onClick={() => setSelectedDay('all')}
+              >
+                All Days
+              </button>
+            </div>
+          )}
+        </header>
+
+        <main className="main-content" aria-busy={!loaded}>
+          {tab === 'home' && (
+            <BubblesHomeView
+              selectedDay={selectedDay}
+              todayKey={todayKey}
+              dayItems={tripItems}
+              tripItems={tripItems}
+              activeAlertCount={activeAlertCount}
+              onOpenCategory={(cat) => {
+                setFocusItemId(null);
+                setOpenCategory(cat);
+              }}
+              onGoAlerts={() => setTab('alerts')}
+            />
+          )}
+
+          {tab === 'timetable' && activeTrip && (
+            <TimetableView
+              trip={activeTrip}
+              items={tripItems}
+              selectedDay={selectedDay}
+              todayKey={todayKey}
+              onSelectDay={(d) => setSelectedDay(d)}
+              onSelectItem={(item) => {
+                setFocusItemId(item.id);
+                setOpenCategory(item.category);
+              }}
+              onCopyCode={(code) => handleCopy(code, 'Confirmation')}
+              onGoAdd={() => {
+                setAddInitialTab('manual');
+                setTab('add');
+              }}
+            />
+          )}
+
+          {tab === 'alerts' && activeTrip && (
+            <AlertsView
+              tripId={activeTrip.id}
+              alerts={tripAlerts}
+              onAddAlert={handleAddAlert}
+              onToggleDismiss={handleToggleDismissAlert}
+              onNotifyToast={showToast}
+            />
+          )}
+
+          {tab === 'add' && activeTrip && (
+            <AddImportView
+              key={`${addInitialTab}-${addInitialCategory}-${sharedRawText ? 'shared' : 'plain'}`}
+              trip={activeTrip}
+              initialCategory={addInitialCategory}
+              initialTab={addInitialTab}
+              initialRawText={sharedRawText}
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              onAddManualItem={handleAddManualItem}
+              onImportItems={handleImportItems}
+              onStageAiBundle={(bundle) => setPendingAiBundle(bundle)}
+              onCopyText={handleCopy}
+              onDoneNavigate={() => setTab('home')}
+            />
+          )}
+
+          {tab === 'trips' && (
+            <TripsSettingsView
+              data={data}
+              activeTripId={activeTrip?.id || ''}
+              installPromptAvailable={Boolean(deferredInstall)}
+              onTriggerInstall={handleTriggerInstall}
+              onSelectTrip={handleSelectTrip}
+              onCreateTrip={handleCreateTrip}
+              onDeleteTrip={handleDeleteTrip}
+              onRestoreBackup={(incoming) => {
+                setData(incoming);
+                void saveStoreData(incoming);
+                if (incoming.trips[0]) handleSelectTrip(incoming.trips[0].id);
+              }}
+              onNotifyToast={showToast}
+            />
+          )}
+        </main>
+
+        <nav className="bottom-nav" aria-label="Primary navigation">
+          <button
+            id="nav-home"
+            className={`nav-item ${tab === 'home' ? 'active' : ''}`}
+            onClick={() => setTab('home')}
+          >
+            <Compass size={20} />
+            Home
+          </button>
+          <button
+            id="nav-timetable"
+            className={`nav-item ${tab === 'timetable' ? 'active' : ''}`}
+            onClick={() => setTab('timetable')}
+          >
+            <Clock size={20} />
+            Timetable
+          </button>
+          <button
+            id="nav-alerts"
+            className={`nav-item ${tab === 'alerts' ? 'active' : ''}`}
+            onClick={() => setTab('alerts')}
+          >
+            <Bell size={20} />
+            {activeAlertCount > 0 && (
+              <span className="nav-badge">{activeAlertCount}</span>
+            )}
+            Alerts
+          </button>
+          <button
+            id="nav-add"
+            className={`nav-item ${tab === 'add' ? 'active' : ''}`}
+            onClick={() => {
+              setAddInitialTab('ai');
+              setTab('add');
+            }}
+          >
+            <PlusCircle size={20} />
+            Add / AI
+          </button>
+          <button
+            id="nav-trips"
+            className={`nav-item ${tab === 'trips' ? 'active' : ''}`}
+            onClick={() => setTab('trips')}
+          >
+            <FolderKanban size={20} />
+            Trips
+          </button>
+        </nav>
+
+        <CategoryBubbleSheet
+          key={`${openCategory || 'closed'}-${focusItemId || 'none'}`}
+          category={openCategory}
+          focusItemId={focusItemId}
+          selectedDay={selectedDay}
+          todayKey={todayKey}
+          itemsForTrip={tripItems}
+          onClose={() => {
+            setOpenCategory(null);
+            setFocusItemId(null);
+          }}
+          onCopyCode={(code) => handleCopy(code, 'Confirmation')}
+          onUpdateItem={handleUpdateItem}
+          onUpdateStatus={handleUpdateItemStatus}
+          onDelete={handleDeleteItem}
+          onQuickAdd={(cat) => {
+            setAddInitialCategory(cat);
+            setAddInitialTab('manual');
+            setTab('add');
+          }}
+        />
+
+        <AiImportReviewSheet
+          key={pendingAiBundle ? `review-${pendingAiBundle.items.length}-${pendingAiBundle.alerts.length}` : 'none'}
+          bundle={pendingAiBundle}
+          activeTripName={activeTrip?.name || 'Current Trip'}
+          onClose={() => setPendingAiBundle(null)}
+          onConfirm={handleConfirmAiBundle}
+        />
+      </div>
+    </div>
+  );
+}

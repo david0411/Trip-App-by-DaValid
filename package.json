@@ -1,0 +1,11 @@
+{
+  "name": "waypoint-travel-pwa",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Waypoint — 100% phone-only offline-first travel PWA with 5-bubble home screen, Light/Dark mode, Google Calendar import, Magic AI Import Links, and built-in Gemini text/screenshot extraction.",
+  "scripts": {
+    "dev": "npm --prefix web run dev -- --host",
+    "build": "npm --prefix web run build",
+    "preview": "npm --prefix web run preview -- --host"
+  }
+}
