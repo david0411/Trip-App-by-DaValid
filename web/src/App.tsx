@@ -11,7 +11,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { AddImportView, type InputTab } from './components/AddImportView';
-import { AiImportReviewSheet } from './components/AiImportReviewSheet';
+import { AiImportReviewSheet, type DuplicatePolicy } from './components/AiImportReviewSheet';
 import { AlertsView } from './components/AlertsView';
 import { BubblesHomeView } from './components/BubblesHomeView';
 import { CategoryBubbleSheet } from './components/CategoryBubbleSheet';
@@ -40,6 +40,11 @@ import {
   parseAiClipboardInput,
   type AiImportBundle,
 } from './utils/aiImport';
+import {
+  findMatchingAlert,
+  findMatchingItem,
+  mergeItineraryItem,
+} from './utils/dedupe';
 import {
   formatDateRange,
   formatDayHeading,
@@ -291,7 +296,11 @@ export default function App() {
     );
   };
 
-  const handleConfirmAiBundle = (bundle: AiImportBundle, createNewTrip: boolean) => {
+  const handleConfirmAiBundle = (
+    bundle: AiImportBundle,
+    createNewTrip: boolean,
+    duplicatePolicy: DuplicatePolicy
+  ) => {
     if (!activeTrip) return;
     const now = new Date().toISOString();
     let targetTripId = activeTrip.id;
@@ -314,13 +323,73 @@ export default function App() {
     const mappedItems = bundle.items.map((i) => ({ ...i, tripId: targetTripId }));
     const mappedAlerts = bundle.alerts.map((a) => ({ ...a, tripId: targetTripId }));
 
-    commitData((prev) => ({
-      ...prev,
-      updatedAt: now,
-      trips: newTripObj ? [...prev.trips, newTripObj] : prev.trips,
-      items: [...prev.items, ...mappedItems],
-      alerts: [...mappedAlerts, ...prev.alerts],
-    }));
+    let addedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+
+    commitData((prev) => {
+      const nextItems = [...prev.items];
+      const nextAlerts = [...prev.alerts];
+
+      for (const incoming of mappedItems) {
+        const tripScopedExisting = newTripObj
+          ? []
+          : nextItems.filter((i) => i.tripId === targetTripId);
+        const matched = findMatchingItem(incoming, tripScopedExisting);
+
+        if (matched) {
+          if (duplicatePolicy === 'merge') {
+            const idx = nextItems.findIndex((i) => i.id === matched.id);
+            if (idx !== -1) {
+              nextItems[idx] = mergeItineraryItem(nextItems[idx], incoming);
+              updatedCount++;
+            }
+          } else {
+            skippedCount++;
+          }
+        } else {
+          nextItems.push(incoming);
+          addedCount++;
+        }
+      }
+
+      for (const incomingAlert of mappedAlerts) {
+        const tripScopedAlerts = newTripObj
+          ? []
+          : nextAlerts.filter((a) => a.tripId === targetTripId);
+        const matchedAlert = findMatchingAlert(incomingAlert, tripScopedAlerts);
+
+        if (matchedAlert) {
+          if (duplicatePolicy === 'merge') {
+            const idx = nextAlerts.findIndex((a) => a.id === matchedAlert.id);
+            if (idx !== -1) {
+              nextAlerts[idx] = {
+                ...nextAlerts[idx],
+                title: incomingAlert.title,
+                message: incomingAlert.message,
+                severity: incomingAlert.severity,
+                triggerTime: incomingAlert.triggerTime || nextAlerts[idx].triggerTime,
+                dismissed: false,
+              };
+              updatedCount++;
+            }
+          } else {
+            skippedCount++;
+          }
+        } else {
+          nextAlerts.unshift(incomingAlert);
+          addedCount++;
+        }
+      }
+
+      return {
+        ...prev,
+        updatedAt: now,
+        trips: newTripObj ? [...prev.trips, newTripObj] : prev.trips,
+        items: nextItems,
+        alerts: nextAlerts,
+      };
+    });
 
     if (newTripObj) {
       updateSettings({ activeTripId: newTripObj.id });
@@ -335,8 +404,12 @@ export default function App() {
 
     setPendingAiBundle(null);
     setTab('home');
-    const total = mappedItems.length + mappedAlerts.length;
-    showToast(`Imported ${total} AI ${total === 1 ? 'entry' : 'entries'} to your phone`);
+
+    const parts: string[] = [];
+    if (addedCount > 0) parts.push(`Added ${addedCount}`);
+    if (updatedCount > 0) parts.push(`updated ${updatedCount}`);
+    if (skippedCount > 0) parts.push(`skipped ${skippedCount} duplicate${skippedCount === 1 ? '' : 's'}`);
+    showToast(parts.length > 0 ? parts.join(', ') : 'Already up to date');
   };
 
   const handleAddAlert = (input: {
@@ -678,6 +751,8 @@ export default function App() {
           key={pendingAiBundle ? `review-${pendingAiBundle.items.length}-${pendingAiBundle.alerts.length}` : 'none'}
           bundle={pendingAiBundle}
           activeTripName={activeTrip?.name || 'Current Trip'}
+          existingItems={tripItems}
+          existingAlerts={tripAlerts}
           onClose={() => setPendingAiBundle(null)}
           onConfirm={handleConfirmAiBundle}
         />
