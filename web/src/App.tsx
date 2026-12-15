@@ -298,15 +298,15 @@ export default function App() {
 
   const handleConfirmAiBundle = (
     bundle: AiImportBundle,
-    createNewTrip: boolean,
+    chosenTargetTripId: string | null,
     duplicatePolicy: DuplicatePolicy
   ) => {
-    if (!activeTrip) return;
+    if (!activeTrip && chosenTargetTripId !== null) return;
     const now = new Date().toISOString();
-    let targetTripId = activeTrip.id;
+    let targetTripId = chosenTargetTripId || activeTrip?.id || '';
     let newTripObj: Trip | null = null;
 
-    if (createNewTrip && bundle.trip) {
+    if (chosenTargetTripId === null && bundle.trip) {
       targetTripId = uid('trip');
       newTripObj = {
         id: targetTripId,
@@ -382,17 +382,38 @@ export default function App() {
         }
       }
 
+      // Expand existing target trip's date range if incoming trip/items span further
+      const nextTrips = newTripObj
+        ? [...prev.trips, newTripObj]
+        : prev.trips.map((t) => {
+            if (t.id !== targetTripId) return t;
+            let startDate = t.startDate;
+            let endDate = t.endDate;
+            if (bundle.trip?.startDate && bundle.trip.startDate < startDate) {
+              startDate = bundle.trip.startDate;
+            }
+            if (bundle.trip?.endDate && bundle.trip.endDate > endDate) {
+              endDate = bundle.trip.endDate;
+            }
+            return startDate !== t.startDate || endDate !== t.endDate
+              ? { ...t, startDate, endDate, updatedAt: now }
+              : t;
+          });
+
       return {
         ...prev,
         updatedAt: now,
-        trips: newTripObj ? [...prev.trips, newTripObj] : prev.trips,
+        trips: nextTrips,
         items: nextItems,
         alerts: nextAlerts,
       };
     });
 
+    if (targetTripId && targetTripId !== settings.activeTripId) {
+      updateSettings({ activeTripId: targetTripId });
+    }
+
     if (newTripObj) {
-      updateSettings({ activeTripId: newTripObj.id });
       const days = getTripDays(newTripObj.startDate, newTripObj.endDate);
       setSelectedDay(days.includes(todayKey) ? todayKey : days[0] || 'all');
     } else if (mappedItems.length > 0 && mappedItems[0].startTime) {
@@ -410,6 +431,77 @@ export default function App() {
     if (updatedCount > 0) parts.push(`updated ${updatedCount}`);
     if (skippedCount > 0) parts.push(`skipped ${skippedCount} duplicate${skippedCount === 1 ? '' : 's'}`);
     showToast(parts.length > 0 ? parts.join(', ') : 'Already up to date');
+  };
+
+  const handleMergeDuplicateTrips = () => {
+    const now = new Date().toISOString();
+    let mergedTripCount = 0;
+
+    commitData((prev) => {
+      const keptTrips: Trip[] = [];
+      const idRemap = new Map<string, string>();
+
+      for (const trip of prev.trips) {
+        const key = trip.name.trim().toLowerCase().replace(/\s+/g, ' ');
+        const existing = keptTrips.find(
+          (t) => t.name.trim().toLowerCase().replace(/\s+/g, ' ') === key
+        );
+        if (existing) {
+          idRemap.set(trip.id, existing.id);
+          if (trip.startDate < existing.startDate) existing.startDate = trip.startDate;
+          if (trip.endDate > existing.endDate) existing.endDate = trip.endDate;
+          mergedTripCount++;
+        } else {
+          keptTrips.push({ ...trip });
+        }
+      }
+
+      if (mergedTripCount === 0) return prev;
+
+      const mergedItems: ItineraryItem[] = [];
+      for (const item of prev.items) {
+        const targetTripId = idRemap.get(item.tripId) || item.tripId;
+        const candidate = { ...item, tripId: targetTripId };
+        const matched = findMatchingItem(
+          candidate,
+          mergedItems.filter((m) => m.tripId === targetTripId)
+        );
+        if (matched) {
+          const idx = mergedItems.findIndex((m) => m.id === matched.id);
+          if (idx !== -1) mergedItems[idx] = mergeItineraryItem(mergedItems[idx], candidate);
+        } else {
+          mergedItems.push(candidate);
+        }
+      }
+
+      const mergedAlerts: TravelAlert[] = [];
+      for (const alert of prev.alerts) {
+        const targetTripId = idRemap.get(alert.tripId) || alert.tripId;
+        const candidate = { ...alert, tripId: targetTripId };
+        const matched = findMatchingAlert(
+          candidate,
+          mergedAlerts.filter((a) => a.tripId === targetTripId)
+        );
+        if (!matched) mergedAlerts.push(candidate);
+      }
+
+      const remappedActive = idRemap.get(settings.activeTripId);
+      if (remappedActive) {
+        updateSettings({ activeTripId: remappedActive });
+      }
+
+      return {
+        ...prev,
+        updatedAt: now,
+        trips: keptTrips,
+        items: mergedItems,
+        alerts: mergedAlerts,
+      };
+    });
+
+    if (mergedTripCount > 0) {
+      showToast(`Merged ${mergedTripCount} duplicate ${mergedTripCount === 1 ? 'trip' : 'trips'} cleanly`);
+    }
   };
 
   const handleAddAlert = (input: {
@@ -666,6 +758,7 @@ export default function App() {
               onSelectTrip={handleSelectTrip}
               onCreateTrip={handleCreateTrip}
               onDeleteTrip={handleDeleteTrip}
+              onMergeDuplicateTrips={handleMergeDuplicateTrips}
               onRestoreBackup={(incoming) => {
                 setData(incoming);
                 void saveStoreData(incoming);
@@ -750,9 +843,10 @@ export default function App() {
         <AiImportReviewSheet
           key={pendingAiBundle ? `review-${pendingAiBundle.items.length}-${pendingAiBundle.alerts.length}` : 'none'}
           bundle={pendingAiBundle}
-          activeTripName={activeTrip?.name || 'Current Trip'}
-          existingItems={tripItems}
-          existingAlerts={tripAlerts}
+          trips={data.trips}
+          activeTripId={activeTrip?.id || ''}
+          allItems={data.items}
+          allAlerts={data.alerts}
           onClose={() => setPendingAiBundle(null)}
           onConfirm={handleConfirmAiBundle}
         />

@@ -1,65 +1,107 @@
 import { useMemo, useState } from 'react';
-import { BellRing, Check, RefreshCw, Sparkles, X } from 'lucide-react';
-import type { ItineraryItem, TravelAlert } from '../types';
+import { BellRing, Check, FolderKanban, RefreshCw, Sparkles, X } from 'lucide-react';
+import type { ItineraryItem, TravelAlert, Trip } from '../types';
 import type { AiImportBundle } from '../utils/aiImport';
-import { findMatchingAlert, findMatchingItem } from '../utils/dedupe';
-import { categoryLabel, formatDayHeading, formatTime, getDateKey } from '../utils/format';
+import {
+  findMatchingAlert,
+  findMatchingItem,
+  findMatchingTrip,
+} from '../utils/dedupe';
+import {
+  categoryLabel,
+  formatDateRange,
+  formatDayHeading,
+  formatTime,
+  getDateKey,
+} from '../utils/format';
 import { CategoryIcon } from './CategoryIcon';
 
 export type DuplicatePolicy = 'merge' | 'skip';
 
+const NEW_TRIP_SENTINEL = '__new__';
+
 interface AiImportReviewSheetProps {
   bundle: AiImportBundle | null;
-  activeTripName: string;
-  existingItems: ItineraryItem[];
-  existingAlerts: TravelAlert[];
+  trips: Trip[];
+  activeTripId: string;
+  allItems: ItineraryItem[];
+  allAlerts: TravelAlert[];
   onClose: () => void;
   onConfirm: (
     selected: AiImportBundle,
-    createNewTrip: boolean,
+    targetTripId: string | null, // null = create new trip
     duplicatePolicy: DuplicatePolicy
   ) => void;
 }
 
 export function AiImportReviewSheet({
   bundle,
-  activeTripName,
-  existingItems,
-  existingAlerts,
+  trips,
+  activeTripId,
+  allItems,
+  allAlerts,
   onClose,
   onConfirm,
 }: AiImportReviewSheetProps) {
-  const [createNewTrip, setCreateNewTrip] = useState<boolean>(Boolean(bundle?.trip));
+  const matchedTrip = useMemo(() => {
+    if (!bundle?.trip) return undefined;
+    return findMatchingTrip(bundle.trip, trips);
+  }, [bundle, trips]);
+
+  // Default: matched existing trip > create new trip (if brand new) > active trip
+  const [targetSelection, setTargetSelection] = useState<string>(() => {
+    if (matchedTrip) return matchedTrip.id;
+    if (bundle?.trip) return NEW_TRIP_SENTINEL;
+    return activeTripId || trips[0]?.id || NEW_TRIP_SENTINEL;
+  });
+
   const [duplicatePolicy, setDuplicatePolicy] = useState<DuplicatePolicy>('merge');
+
+  const isCreatingNewTrip = targetSelection === NEW_TRIP_SENTINEL;
+
+  const targetExistingItems = useMemo(
+    () => (isCreatingNewTrip ? [] : allItems.filter((i) => i.tripId === targetSelection)),
+    [isCreatingNewTrip, allItems, targetSelection]
+  );
+
+  const targetExistingAlerts = useMemo(
+    () => (isCreatingNewTrip ? [] : allAlerts.filter((a) => a.tripId === targetSelection)),
+    [isCreatingNewTrip, allAlerts, targetSelection]
+  );
 
   const itemMatchMap = useMemo(() => {
     const map = new Map<string, ItineraryItem>();
-    if (!bundle || createNewTrip) return map;
+    if (!bundle || isCreatingNewTrip) return map;
     for (const item of bundle.items) {
-      const match = findMatchingItem(item, existingItems);
+      const match = findMatchingItem(item, targetExistingItems);
       if (match) map.set(item.id, match);
     }
     return map;
-  }, [bundle, createNewTrip, existingItems]);
+  }, [bundle, isCreatingNewTrip, targetExistingItems]);
 
   const alertMatchMap = useMemo(() => {
     const map = new Map<string, TravelAlert>();
-    if (!bundle || createNewTrip) return map;
+    if (!bundle || isCreatingNewTrip) return map;
     for (const al of bundle.alerts) {
-      const match = findMatchingAlert(al, existingAlerts);
+      const match = findMatchingAlert(al, targetExistingAlerts);
       if (match) map.set(al.id, match);
     }
     return map;
-  }, [bundle, createNewTrip, existingAlerts]);
+  }, [bundle, isCreatingNewTrip, targetExistingAlerts]);
 
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(
     () => new Set((bundle?.items || []).map((i) => i.id))
   );
   const [selectedAlertIds, setSelectedAlertIds] = useState<Set<string>>(() => {
     if (!bundle) return new Set();
-    // Auto-uncheck exact duplicate alerts by default when importing into current trip
+    const initialTargetAlerts =
+      matchedTrip
+        ? allAlerts.filter((a) => a.tripId === matchedTrip.id)
+        : bundle.trip
+        ? []
+        : allAlerts.filter((a) => a.tripId === activeTripId);
     const ids = bundle.alerts
-      .filter((a) => Boolean(bundle.trip) || !findMatchingAlert(a, existingAlerts))
+      .filter((a) => !findMatchingAlert(a, initialTargetAlerts))
       .map((a) => a.id);
     return new Set(ids);
   });
@@ -99,11 +141,11 @@ export function AiImportReviewSheet({
   const handleConfirm = () => {
     onConfirm(
       {
-        trip: createNewTrip ? bundle.trip : undefined,
+        trip: isCreatingNewTrip ? bundle.trip : bundle.trip,
         items: bundle.items.filter((i) => selectedItemIds.has(i.id)),
         alerts: bundle.alerts.filter((a) => selectedAlertIds.has(a.id)),
       },
-      createNewTrip && Boolean(bundle.trip),
+      isCreatingNewTrip ? null : targetSelection,
       duplicatePolicy
     );
   };
@@ -130,30 +172,56 @@ export function AiImportReviewSheet({
           </button>
         </div>
 
-        {bundle.trip && (
-          <label className="preview-row" style={{ cursor: 'pointer', alignItems: 'center' }}>
-            <input
-              type="checkbox"
-              checked={createNewTrip}
-              onChange={(e) => setCreateNewTrip(e.target.checked)}
-            />
-            <div style={{ flex: 1 }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                Create new trip: {bundle.trip.name}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                {bundle.trip.destination} · {bundle.trip.startDate} to {bundle.trip.endDate}
-                {!createNewTrip ? ` (importing into "${activeTripName}" instead)` : ''}
-              </div>
-            </div>
+        {/* Target Trip Selector — automatically reuses matching existing trip */}
+        <div className="detail-box" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+          <label
+            htmlFor="ai-target-trip-select"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12,
+              fontWeight: 700,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <FolderKanban size={13} style={{ color: 'var(--accent)' }} />
+            Import Into Trip
           </label>
-        )}
+          <select
+            id="ai-target-trip-select"
+            className="select"
+            value={targetSelection}
+            onChange={(e) => setTargetSelection(e.target.value)}
+          >
+            {trips.map((t) => {
+              const count = allItems.filter((i) => i.tripId === t.id).length;
+              const isMatch = matchedTrip?.id === t.id;
+              return (
+                <option key={t.id} value={t.id}>
+                  {isMatch ? '★ ' : ''}
+                  {t.name} ({formatDateRange(t.startDate, t.endDate)} · {count} items)
+                </option>
+              );
+            })}
+            {bundle.trip && (
+              <option value={NEW_TRIP_SENTINEL}>
+                + Create new trip: {bundle.trip.name}
+              </option>
+            )}
+          </select>
+          {matchedTrip && targetSelection === matchedTrip.id && (
+            <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
+              Matched existing trip "{matchedTrip.name}" — merging into it instead of creating a duplicate trip.
+            </div>
+          )}
+        </div>
 
-        {duplicateCount > 0 && !createNewTrip && (
+        {duplicateCount > 0 && !isCreatingNewTrip && (
           <div className="detail-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700 }}>
               <RefreshCw size={13} style={{ color: 'var(--accent)' }} />
-              {duplicateCount} {duplicateCount === 1 ? 'item already exists' : 'items already exist'} in this trip
+              {duplicateCount} {duplicateCount === 1 ? 'entry already exists' : 'entries already exist'} in this trip
             </div>
             <div className="segmented two">
               <button

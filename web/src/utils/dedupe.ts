@@ -1,4 +1,4 @@
-import type { ItemImage, ItemLink, ItineraryItem, TravelAlert } from '../types';
+import type { ItemImage, ItemLink, ItineraryItem, TravelAlert, Trip } from '../types';
 import { getDateKey } from './format';
 
 function normText(val?: string): string {
@@ -7,6 +7,38 @@ function normText(val?: string): string {
 
 function normCode(val?: string): string {
   return (val || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Finds an existing trip that matches an incoming AI trip metadata object:
+ * 1) Exact normalized trip name match, OR
+ * 2) Overlapping date range + matching/overlapping destination.
+ */
+export function findMatchingTrip(
+  incomingTrip: { name: string; destination: string; startDate: string; endDate: string },
+  existingTrips: Trip[]
+): Trip | undefined {
+  const inName = normText(incomingTrip.name);
+  const inDest = normText(incomingTrip.destination);
+
+  // 1. Exact trip name match
+  const byName = existingTrips.find((t) => normText(t.name) === inName);
+  if (byName) return byName;
+
+  // 2. Same or overlapping dates + destination substring match
+  if (incomingTrip.startDate && incomingTrip.endDate) {
+    const byDatesAndDest = existingTrips.find((t) => {
+      const overlaps =
+        t.startDate <= incomingTrip.endDate && t.endDate >= incomingTrip.startDate;
+      if (!overlaps) return false;
+      const exDest = normText(t.destination);
+      if (!inDest || !exDest) return false;
+      return exDest.includes(inDest) || inDest.includes(exDest);
+    });
+    if (byDatesAndDest) return byDatesAndDest;
+  }
+
+  return undefined;
 }
 
 /**

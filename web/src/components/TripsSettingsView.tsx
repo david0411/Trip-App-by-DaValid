@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   Download,
+  GitMerge,
   Link2,
   Plus,
   Smartphone,
@@ -21,6 +22,7 @@ interface TripsSettingsViewProps {
   onSelectTrip: (tripId: string) => void;
   onCreateTrip: (trip: Trip) => void;
   onDeleteTrip: (tripId: string) => void;
+  onMergeDuplicateTrips: () => void;
   onRestoreBackup: (incoming: WaypointStoreData) => void;
   onNotifyToast: (msg: string) => void;
 }
@@ -33,6 +35,7 @@ export function TripsSettingsView({
   onSelectTrip,
   onCreateTrip,
   onDeleteTrip,
+  onMergeDuplicateTrips,
   onRestoreBackup,
   onNotifyToast,
 }: TripsSettingsViewProps) {
@@ -40,6 +43,17 @@ export function TripsSettingsView({
   const [destination, setDestination] = useState('');
   const [startDate, setStartDate] = useState('2027-01-10');
   const [endDate, setEndDate] = useState('2027-01-15');
+
+  const duplicateTripCount = (() => {
+    const seen = new Set<string>();
+    let dups = 0;
+    for (const t of data.trips) {
+      const k = t.name.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (seen.has(k)) dups++;
+      else seen.add(k);
+    }
+    return dups;
+  })();
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,7 +156,19 @@ export function TripsSettingsView({
   return (
     <>
       <div className="panel">
-        <h2 className="panel-title">Your Trips ({data.trips.length})</h2>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <h2 className="panel-title">Your Trips ({data.trips.length})</h2>
+          {duplicateTripCount > 0 && (
+            <button
+              id="btn-merge-duplicate-trips"
+              className="btn-secondary"
+              style={{ padding: '6px 10px', fontSize: 12, color: 'var(--accent)' }}
+              onClick={onMergeDuplicateTrips}
+            >
+              <GitMerge size={13} /> Merge {duplicateTripCount} Duplicate{duplicateTripCount === 1 ? '' : 's'}
+            </button>
+          )}
+        </div>
         <div className="preview-list">
           {data.trips.map((trip) => {
             const count = data.items.filter((i) => i.tripId === trip.id).length;
