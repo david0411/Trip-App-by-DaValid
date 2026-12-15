@@ -1,8 +1,8 @@
-const CACHE_NAME = 'trip-app-davalid-v7';
+const CACHE_NAME = 'trip-app-davalid-v8';
 const APP_SHELL = [
   './',
   './index.html',
-  './manifest.webmanifest?v=4',
+  './manifest.webmanifest?v=5',
   './icon-192.png',
   './icon-512.png',
   './apple-touch-icon.png',

@@ -9,6 +9,10 @@
   "orientation": "portrait",
   "background_color": "#18222B",
   "theme_color": "#18222B",
+  "handle_links": "preferred",
+  "launch_handler": {
+    "client_mode": ["navigate-existing", "auto"]
+  },
   "icons": [
     {
       "src": "./icon-192.png",
