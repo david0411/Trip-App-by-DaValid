@@ -34,6 +34,7 @@ import {
 } from '../utils/format';
 import {
   compressImageFileToDataUrl,
+  getBraveLinkProps,
   normalizeExternalUrl,
   normalizeImageSrc,
 } from '../utils/media';
@@ -880,21 +881,22 @@ export function CategoryBubbleSheet({
                               Websites & Links (Tap to Open)
                             </div>
                             <div className="link-list">
-                              {item.links.map((lnk) => (
-                                <a
-                                  key={lnk.id}
-                                  href={lnk.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="link-pill"
-                                >
-                                  <span className="link-pill-left">
-                                    <Globe size={14} style={{ flexShrink: 0 }} />
-                                    <span className="link-pill-label">{lnk.label}</span>
-                                  </span>
-                                  <ExternalLink size={13} style={{ flexShrink: 0 }} />
-                                </a>
-                              ))}
+                              {item.links.map((lnk) => {
+                                const linkProps = getBraveLinkProps(lnk.url);
+                                return (
+                                  <a
+                                    key={lnk.id}
+                                    {...linkProps}
+                                    className="link-pill"
+                                  >
+                                    <span className="link-pill-left">
+                                      <Globe size={14} style={{ flexShrink: 0 }} />
+                                      <span className="link-pill-label">{lnk.label}</span>
+                                    </span>
+                                    <ExternalLink size={13} style={{ flexShrink: 0 }} />
+                                  </a>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -1007,9 +1009,7 @@ export function CategoryBubbleSheet({
             <div className="btn-row">
               {lightboxImage.src.startsWith('http') && (
                 <a
-                  href={lightboxImage.src}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  {...getBraveLinkProps(lightboxImage.src)}
                   className="btn-secondary"
                   style={{ textDecoration: 'none', padding: '6px 10px', fontSize: 12 }}
                 >

@@ -10,6 +10,35 @@ export function normalizeExternalUrl(raw: string): string | null {
   return `https://${trimmed}`;
 }
 
+/**
+ * On Android, wraps http/https URLs in an Android intent:// URI targeting Brave
+ * (com.brave.browser) with S.browser_fallback_url so links open directly in Brave
+ * instead of an in-app Custom Tab overlay. Falls back to standard target="_blank"
+ * on iOS and desktop.
+ */
+export function getBraveLinkProps(url: string): {
+  href: string;
+  target?: string;
+  rel: string;
+} {
+  const isAndroid =
+    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  if (isAndroid && /^https?:\/\//i.test(url)) {
+    const scheme = url.toLowerCase().startsWith('http://') ? 'http' : 'https';
+    const body = url.replace(/^https?:\/\//i, '').split('#')[0];
+    const fallback = encodeURIComponent(url);
+    return {
+      href: `intent://${body}#Intent;scheme=${scheme};package=com.brave.browser;S.browser_fallback_url=${fallback};end`,
+      rel: 'noopener noreferrer',
+    };
+  }
+  return {
+    href: url,
+    target: '_blank',
+    rel: 'noopener noreferrer',
+  };
+}
+
 export function normalizeImageSrc(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
